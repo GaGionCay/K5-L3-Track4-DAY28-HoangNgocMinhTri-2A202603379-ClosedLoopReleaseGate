@@ -14,7 +14,7 @@ def rule_of_three_upper_bound(n_runs: int, alpha: float = 0.05) -> float:
     """
     if n_runs <= 0:
         raise ValueError("n_runs phải nguyên dương")
-    return 0.0
+    return float(1.0 - alpha ** (1.0 / n_runs))
 
 
 def wilson_interval(k_success: int, n_total: int, z: float = 1.96) -> tuple[float, float]:
@@ -26,7 +26,16 @@ def wilson_interval(k_success: int, n_total: int, z: float = 1.96) -> tuple[floa
         half = (z / denom) * sqrt(p_hat * (1 - p_hat) / N + z^2 / (4 N^2))
     Trả về `(max(0.0, center - half), min(1.0, center + half))`. Ném `ValueError` nếu `n_total <= 0` hoặc `k_success` ngoài `[0, n_total]`.
     """
-    raise NotImplementedError("TODO CP4: wilson_interval")
+    if n_total <= 0:
+        raise ValueError("n_total phải nguyên dương")
+    if not 0 <= k_success <= n_total:
+        raise ValueError("k_success phải nằm trong [0, n_total]")
+    n = float(n_total)
+    p_hat = k_success / n
+    denom = 1.0 + z * z / n
+    center = (p_hat + z * z / (2.0 * n)) / denom
+    half = (z / denom) * math.sqrt(p_hat * (1.0 - p_hat) / n + z * z / (4.0 * n * n))
+    return (max(0.0, center - half), min(1.0, center + half))
 
 
 def paired_rollout_diff(v1_pass: np.ndarray, v2_pass: np.ndarray) -> dict:
@@ -41,7 +50,22 @@ def paired_rollout_diff(v1_pass: np.ndarray, v2_pass: np.ndarray) -> dict:
         - "discordant_pairs" : `v1_only + v2_only` (những cặp cần mở log ra xem)
         - "net_gain_rate"    : `(v2_only - v1_only) / N`
     """
-    raise NotImplementedError("TODO CP4: paired_rollout_diff")
+    a = np.asarray(v1_pass, dtype=bool).ravel()
+    b = np.asarray(v2_pass, dtype=bool).ravel()
+    if a.shape != b.shape:
+        raise ValueError(f"Kích thước không khớp: {a.shape} so với {b.shape}")
+    n = int(a.size)
+    v1_only = int(np.sum(a & ~b))
+    v2_only = int(np.sum(~a & b))
+    return {
+        "n_pairs": n,
+        "both_pass": int(np.sum(a & b)),
+        "v1_only": v1_only,
+        "v2_only": v2_only,
+        "both_fail": int(np.sum(~a & ~b)),
+        "discordant_pairs": v1_only + v2_only,
+        "net_gain_rate": float((v2_only - v1_only) / n) if n else 0.0,
+    }
 
 
 def oracle_bottleneck_attribution(base_rate: float, oracle_rates: dict[str, float]) -> dict:
@@ -56,7 +80,16 @@ def oracle_bottleneck_attribution(base_rate: float, oracle_rates: dict[str, floa
         - "top_bottleneck" : tên khối có mức tăng lớn nhất (nếu bằng nhau trong 1e-12 thì ưu tiên theo thứ tự chữ cái).
         - "top_gain"       : mức tăng của `top_bottleneck`.
     """
-    raise NotImplementedError("TODO CP4: oracle_bottleneck_attribution")
+    if not oracle_rates:
+        raise ValueError("oracle_rates không được rỗng")
+    gains = {k: float(v) - float(base_rate) for k, v in oracle_rates.items()}
+    # Chọn nút thắt theo dung sai: mọi khối có gain >= max - 1e-12 là hoà, lấy tên đứng trước.
+    g_max = max(gains.values())
+    top = min(k for k, g in gains.items() if g >= g_max - 1e-12)
+    # Xếp giảm dần theo gain; khối nút thắt luôn đứng đầu, các khối còn lại hoà thì theo tên.
+    rest = sorted((k for k in gains if k != top), key=lambda k: (-gains[k], k))
+    ordered = {k: gains[k] for k in [top, *rest]}
+    return {"gains": ordered, "top_bottleneck": top, "top_gain": gains[top]}
 
 
 def scene_cluster_bootstrap_ci(
@@ -76,4 +109,18 @@ def scene_cluster_bootstrap_ci(
            `ep_success` của các cụm được chọn và tính tỷ lệ thành công trung bình của lượt bootstrap đó.
         3. Trả về `(low, high)` là phân vị `100 * (alpha / 2)` và `100 * (1 - alpha / 2)` của `n_boot` tỷ lệ này.
     """
-    raise NotImplementedError("TODO CP4: scene_cluster_bootstrap_ci")
+    outcomes = np.asarray(ep_success, dtype=float).ravel()
+    cids = np.asarray(cluster_ids).ravel()
+    if outcomes.shape != cids.shape:
+        raise ValueError("ep_success và cluster_ids phải cùng độ dài")
+    if outcomes.size == 0:
+        raise ValueError("ep_success không được rỗng")
+    uniq = np.unique(cids)
+    groups = {c: outcomes[cids == c] for c in uniq}
+    rng = np.random.default_rng(seed)
+    boots = np.empty(n_boot, dtype=float)
+    for b in range(n_boot):
+        picked = rng.choice(uniq, size=len(uniq), replace=True)
+        boots[b] = float(np.mean(np.concatenate([groups[c] for c in picked])))
+    lo, hi = np.percentile(boots, [100.0 * (alpha / 2.0), 100.0 * (1.0 - alpha / 2.0)])
+    return (float(lo), float(hi))
